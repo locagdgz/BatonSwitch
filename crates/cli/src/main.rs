@@ -223,7 +223,7 @@ impl net::Host for CliHost {
 
 fn pair_cmd(code: Option<&str>, as_device: Option<&str>) -> Result<()> {
     if let Some(code) = code {
-        let port = Config::load().map(|c| c.network.port).unwrap_or(47820);
+        let port = Config::port();
         let cfg = pair::join(code, as_device, port)?;
         let me = cfg.device(&cfg.this_device).map(|d| d.name.clone()).unwrap_or_default();
         println!("配对成功：这台电脑是 {me}，共 {} 台设备。", cfg.devices.len());

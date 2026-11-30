@@ -19,6 +19,10 @@ use tauri_plugin_positioner::{Position, WindowExt};
 
 /// How long the on-screen prompt waits before handing the screen over.
 const HANDOVER_DELAY: Duration = Duration::from_secs(2);
+/// Show the panel even if its page hasn't reported ready by then.
+const PANEL_FALLBACK: Duration = Duration::from_millis(1500);
+/// Focus lost this soon after the panel appears is the platform settling.
+const FOCUS_GRACE: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 struct AppState {
@@ -28,6 +32,27 @@ struct AppState {
     /// How the panel being built was opened, and when: placed and shown
     /// once its page reports it has drawn.
     opening: Mutex<Option<(bool, Instant)>>,
+    /// When the panel was put on screen. Focus changes before that (Windows
+    /// sends some while the hidden window is still being built) don't count.
+    shown: Mutex<Option<Instant>>,
+}
+
+/// Errors go to `batonswitch.log` beside the config as well as stderr: a
+/// Windows or macOS tray app has no terminal to show them in.
+fn log(msg: impl std::fmt::Display) {
+    eprintln!("batonswitch: {msg}");
+    let Ok(path) = Config::path().map(|p| p.with_file_name("batonswitch.log")) else { return };
+    let _ = path.parent().map(std::fs::create_dir_all);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let _ = writeln!(f, "{secs} {msg}");
+    }
 }
 
 // ------------------------------------------------------------ panel state
@@ -284,7 +309,10 @@ struct PairingOffer {
 
 #[tauri::command]
 fn start_pairing(state: State<'_, AppState>) -> Result<PairingOffer, String> {
-    let server = state.server.lock().unwrap().clone().ok_or("中继服务没有启动（端口可能被占用）")?;
+    if Config::load().is_err() {
+        return Err("这台电脑还没有配置。请在已经设置好的电脑上点「显示配对码」，在这里输入。".into());
+    }
+    let server = state.server.lock().unwrap().clone().ok_or("中继服务没有启动（端口可能被占用，详情见 batonswitch.log）")?;
     let code = server.start_pairing().map_err(|e| format!("{e:#}"))?;
     Ok(PairingOffer { code, seconds: 120 })
 }
@@ -304,7 +332,7 @@ fn stop_pairing(state: State<'_, AppState>) {
 #[tauri::command]
 async fn join_pairing(app: AppHandle, code: String) -> Result<String, String> {
     let cfg = tauri::async_runtime::spawn_blocking(move || {
-        let port = Config::load().map(|c| c.network.port).unwrap_or(47820);
+        let port = Config::port();
         pair::join(&code, None, port)
     })
     .await
@@ -439,7 +467,9 @@ fn show_panel(app: &AppHandle, from_tray: bool, view: &'static str) {
             let _ = w.set_focus();
             return;
         }
-        *a.state::<AppState>().opening.lock().unwrap() = Some((from_tray, Instant::now()));
+        let started = Instant::now();
+        *a.state::<AppState>().opening.lock().unwrap() = Some((from_tray, started));
+        *a.state::<AppState>().shown.lock().unwrap() = None;
         let built = tauri::WebviewWindowBuilder::new(
             &a,
             "panel",
@@ -455,7 +485,27 @@ fn show_panel(app: &AppHandle, from_tray: bool, view: &'static str) {
         .skip_taskbar(true)
         .visible(false)
         .build();
-        let Ok(_w) = built else { return };
+        let _w = match built {
+            Ok(w) => w,
+            Err(e) => return log(format!("panel window not created: {e}")),
+        };
+        // The page shows the panel when it has drawn. If it never says so
+        // (a hidden webview can be throttled or stall), show it anyway.
+        let a2 = a.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(PANEL_FALLBACK);
+            let a3 = a2.clone();
+            let _ = a2.run_on_main_thread(move || {
+                let Some(w) = panel(&a3) else { return };
+                let state = a3.state::<AppState>();
+                let pending = state.opening.lock().unwrap().filter(|(_, t)| *t == started);
+                if let Some((from_tray, _)) = pending {
+                    *state.opening.lock().unwrap() = None;
+                    log("panel page did not report ready; showing it anyway");
+                    present(&w, &state, from_tray, started);
+                }
+            });
+        });
         #[cfg(target_os = "macos")]
         let _ = window_vibrancy::apply_vibrancy(&_w, window_vibrancy::NSVisualEffectMaterial::HudWindow, None, Some(14.0));
         #[cfg(target_os = "windows")]
@@ -466,7 +516,12 @@ fn show_panel(app: &AppHandle, from_tray: bool, view: &'static str) {
 /// The page has drawn and sized itself: place it and show it.
 #[tauri::command]
 fn panel_ready(window: WebviewWindow, state: State<'_, AppState>) {
-    let (from_tray, started) = state.opening.lock().unwrap().take().unwrap_or((false, Instant::now()));
+    // Already on screen (shown by the fallback, or a later re-fit): leave it.
+    let Some((from_tray, started)) = state.opening.lock().unwrap().take() else { return };
+    present(&window, &state, from_tray, started);
+}
+
+fn present(window: &WebviewWindow, state: &AppState, from_tray: bool, started: Instant) {
     let pos = if from_tray && cfg!(target_os = "macos") {
         Position::TrayCenter
     } else if from_tray && cfg!(target_os = "windows") {
@@ -479,8 +534,9 @@ fn panel_ready(window: WebviewWindow, state: State<'_, AppState>) {
     let _ = window.move_window(pos);
     let _ = window.show();
     let _ = window.set_focus();
+    *state.shown.lock().unwrap() = Some(Instant::now());
     #[cfg(target_os = "linux")]
-    linux_take_focus(&window);
+    linux_take_focus(window);
     if std::env::var_os("BATONSWITCH_DEBUG").is_some() {
         eprintln!("batonswitch: panel open in {} ms", started.elapsed().as_millis());
     }
@@ -568,7 +624,7 @@ fn handle_args(app: &AppHandle, argv: &[String]) {
             let app = app.clone();
             std::thread::spawn(move || {
                 if let Err(e) = do_switch(Some(&app), &device) {
-                    eprintln!("batonswitch: {e}");
+                    log(e);
                 }
             });
         }
@@ -649,7 +705,7 @@ fn main() {
     // `batonswitch-app switch mac`, or `--show`) hands its arguments to the
     // running app and exits.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let port = Config::load().map(|c| c.network.port).unwrap_or(47820);
+    let port = Config::port();
     if net::hand_to_running(port, &args) {
         return;
     }
@@ -688,7 +744,7 @@ fn main() {
             let host = AppHost { app: app.handle().clone(), pending: state.pending.clone() };
             match Server::start(Arc::new(host)) {
                 Ok(server) => *state.server.lock().unwrap() = Some(server),
-                Err(e) => eprintln!("batonswitch: relay server not started: {e:#}"),
+                Err(e) => log(format!("relay server not started: {e:#}")),
             }
 
             let menu = build_menu(app.handle())?;
@@ -727,7 +783,7 @@ fn main() {
 
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if let Err(e) = register_shortcuts(app.handle()) {
-                eprintln!("batonswitch: shortcuts not registered: {e:#}");
+                log(format!("shortcuts not registered: {e:#}"));
             }
 
             let argv: Vec<String> = std::env::args().collect();
@@ -739,7 +795,12 @@ fn main() {
             // up for its countdown even if focus wanders.
             if window.label() == "panel" {
                 if let WindowEvent::Focused(false) = event {
-                    close_panel(window.app_handle());
+                    // Ignore focus noise while it's built and just shown;
+                    // a real click elsewhere comes later than this.
+                    let shown = *window.state::<AppState>().shown.lock().unwrap();
+                    if shown.is_some_and(|t| t.elapsed() > FOCUS_GRACE) {
+                        close_panel(window.app_handle());
+                    }
                 }
             }
         })

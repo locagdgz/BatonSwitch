@@ -63,8 +63,10 @@ impl Default for Network {
     }
 }
 
+pub const DEFAULT_PORT: u16 = 47820;
+
 fn default_port() -> u16 {
-    47820
+    DEFAULT_PORT
 }
 
 fn default_true() -> bool {
@@ -119,6 +121,11 @@ impl Config {
             return Ok(old.join("config.toml"));
         }
         Ok(dir.join("config.toml"))
+    }
+
+    /// The relay port, also on a computer that has no config yet.
+    pub fn port() -> u16 {
+        Self::load().map(|c| c.network.port).unwrap_or(DEFAULT_PORT)
     }
 
     pub fn load() -> Result<Self> {

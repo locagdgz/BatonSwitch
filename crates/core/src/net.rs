@@ -378,8 +378,10 @@ pub struct Server {
 
 impl Server {
     /// Start the TCP and UDP listeners on background threads.
+    /// Starts with or without a config: a fresh install needs the server
+    /// to join by pairing, and every request reads the config anew.
     pub fn start(host: Arc<dyn Host>) -> Result<Arc<Server>> {
-        let cfg = Config::load()?;
+        let port = Config::port();
         let server = Arc::new(Server {
             host,
             seen: Mutex::new(HashMap::new()),
@@ -395,8 +397,8 @@ impl Server {
             thread::sleep(SCREEN_SAFETY_NET);
         });
 
-        let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, cfg.network.port))
-            .with_context(|| format!("cannot listen on TCP {}", cfg.network.port))?;
+        let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
+            .with_context(|| format!("cannot listen on TCP {port}"))?;
         let s = server.clone();
         thread::spawn(move || {
             for conn in tcp.incoming().flatten() {
@@ -407,7 +409,7 @@ impl Server {
             }
         });
 
-        let udp = bind_reusable_udp(discovery_port(&cfg))?;
+        let udp = bind_reusable_udp(port.wrapping_add(1))?;
         let s = server.clone();
         thread::spawn(move || s.serve_udp(udp));
         Ok(server)
