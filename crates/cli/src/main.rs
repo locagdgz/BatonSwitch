@@ -224,7 +224,16 @@ impl net::Host for CliHost {
 fn pair_cmd(code: Option<&str>, as_device: Option<&str>) -> Result<()> {
     if let Some(code) = code {
         let port = Config::port();
-        let cfg = pair::join(code, as_device, port)?;
+        let cfg = match pair::join(code, as_device, port)? {
+            pair::Joined::Done(cfg) => cfg,
+            pair::Joined::Choose { choices, .. } => {
+                let list: Vec<_> = choices.iter().map(|d| format!("{}（{}）", d.id, d.name)).collect();
+                bail!(
+                    "认不出这台是哪一台。重新显示配对码，用 --as 指定：{}",
+                    list.join("、")
+                );
+            }
+        };
         let me = cfg.device(&cfg.this_device).map(|d| d.name.clone()).unwrap_or_default();
         println!("配对成功：这台电脑是 {me}，共 {} 台设备。", cfg.devices.len());
         println!("配置已写入 {}", Config::path()?.display());

@@ -81,18 +81,13 @@ xattr -dr com.apple.quarantine /Applications/BatonSwitch.app
 
 ## 设置
 
-先在一台电脑上查看显示器信息，生成配置：
+在显示器正在显示的那台电脑上打开 BatonSwitch。它会读取显示器，自己完成设置：每个输入口对应一台设备，这台电脑按系统命名（“Ubuntu 电脑”“Mac”“Windows 电脑”）。
 
-```bash
-batonswitch detect
-batonswitch init
-```
-
-配置文件在 `~/.config/batonswitch/config.toml`（macOS 是 `~/Library/Application Support/batonswitch/`，Windows 是 `%APPDATA%\batonswitch\`）。把设备名改成你自己的电脑，`port` 写成你习惯的接口叫法。显示器经常把 USB-C 报成第二个 DisplayPort，以实际切过去的结果为准。可以参考 [`config.example.toml`](config.example.toml)。
-
-然后配对其他电脑：在这台的面板右上角点设备按钮，再点「显示配对码」，在另一台电脑的同一页面输入。配置和密钥会一起同步过去，不用每台都写一遍。
+然后加入其他电脑：在已经设置好的那台打开面板，点右上角的设备按钮，再点「显示配对码」，在另一台电脑的面板里输入。它会拿到同一份配置和密钥，对应的设备也会换成它自己的名字。如果认不出那台接在哪个口上，会让你选一下。
 
 要用网络唤醒，被唤醒的电脑需要在 BIOS 或系统设置里打开 Wake-on-LAN（macOS 叫「唤醒以供网络访问」），并且接网线。
+
+想改设备名或接口名，编辑 `config.toml`：Linux 在 `~/.config/batonswitch/`，macOS 在 `~/Library/Application Support/batonswitch/`，Windows 在 `%APPDATA%\batonswitch\`。显示器经常把 USB-C 报成第二个 DisplayPort，以实际切过去的结果为准。可以参考 [`config.example.toml`](config.example.toml)。
 
 ## 命令行
 

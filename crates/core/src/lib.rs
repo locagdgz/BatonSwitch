@@ -403,7 +403,7 @@ pub fn detect_config() -> Result<Config> {
             if !devices.iter().any(|d| d.id == id) {
                 devices.push(Device {
                     id: id.clone(),
-                    name: format!("{} 上的电脑", input_name(code)),
+                    name: config::auto_name(&input_name(code)),
                     icon: "tower".into(),
                     shortcut: Some((devices.len() + 1).to_string()),
                     port: Some(input_name(code)),
@@ -425,6 +425,13 @@ pub fn detect_config() -> Result<Config> {
         });
     }
 
+    // The input being shown is this computer's: it's the one the monitor
+    // answers. Name it after this computer.
+    if let Some(d) = devices.iter_mut().find(|d| Some(&d.id) == this_device.as_ref()) {
+        let (name, icon) = config::this_computer();
+        d.name = name;
+        d.icon = icon.into();
+    }
     let Some(this_device) = this_device.or_else(|| devices.first().map(|d| d.id.clone())) else {
         bail!("no monitor with a switchable input answered over DDC/CI");
     };

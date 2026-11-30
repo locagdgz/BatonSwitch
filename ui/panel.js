@@ -32,6 +32,8 @@ const mock = {
   listeners: {},
 };
 
+if (!TAURI && new URLSearchParams(location.search).has('setup')) Object.assign(mock.state, { error: 'no config', setup: true });
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(cmd, args) {
@@ -53,9 +55,14 @@ async function call(cmd, args) {
       s.on_screen = d.id === s.this_device;
       return { route: 'local', via: null };
     }
+    case 'auto_setup': return false;
     case 'start_pairing': return { code: String(100000 + Math.floor(Math.random() * 900000)), seconds: 120 };
     case 'pairing_active': return true;
-    case 'join_pairing': if (args.code === '000000') throw '配对码不对'; return 'Windows 主机';
+    case 'join_pairing':
+      if (args.code === '000000') throw '配对码不对';
+      if (args.code === '111111') return { name: null, choose: [{ id: 'win', name: 'Windows 主机', port: 'HDMI' }, { id: 'mac', name: 'MacBook Pro', port: 'Type-C' }] };
+      return { name: 'Windows 主机', choose: [] };
+    case 'finish_join': return args.device === 'win' ? 'Windows 主机' : 'MacBook Pro';
     default: return null;
   }
 }
@@ -90,8 +97,9 @@ function render() {
   const rows = $('rows');
   rows.innerHTML = '';
 
+  if (state?.error && state.setup) return renderSetup();
   if (state?.error) {
-    return renderEmpty('还没有设置 BatonSwitch', `在终端运行 <code>batonswitch init</code> 生成配置，或用右上角的配对加入另一台电脑。<br><span style="opacity:.8">${esc(state.error)}</span>`);
+    return renderEmpty('配置文件读不出来', `<span style="opacity:.8">${esc(state.error)}</span>`);
   }
   if (!state.monitors.length && !state.networked) {
     return renderEmpty('没找到可以控制的显示器', '在显示器菜单里打开 DDC/CI；扩展坞和部分转接头会挡住命令，试试直连。<br>只有屏幕正在显示的这台电脑能控制它；配对其他电脑后，从任意一台都能切换。');
@@ -151,10 +159,42 @@ function row(d, current) {
   return b;
 }
 
-function renderEmpty(title, body) {
+// First run with no config: look for the monitor once by itself; if this
+// computer isn't on screen, offer to join one that is set up.
+let setupTried = false;
+
+function renderSetup() {
+  if (!setupTried) {
+    setupTried = true;
+    renderEmpty('正在检测显示器…', '第一次打开，正在读取显示器的输入口。');
+    call('auto_setup').then((ok) => (ok ? refresh() : render()));
+    return;
+  }
+  renderEmpty(
+    '没有检测到显示器',
+    '这台电脑现在可能不在显示器上，或者显示器的 DDC/CI 没有打开。<br>另一台电脑已经设置好的话：在那台的面板右上角点设备按钮，显示配对码，在这里输入。',
+    [
+      ['输入配对码', () => showView('pair')],
+      ['重新检测', () => { setupTried = false; render(); }],
+    ],
+  );
+}
+
+function renderEmpty(title, body, actions = []) {
   $('mon-name').textContent = 'BatonSwitch';
   $('mon-sub').textContent = '';
-  $('rows').appendChild(el('div', 'empty', `${svg('monitorOff')}<div class="t">${title}</div><p>${body}</p>`));
+  const box = el('div', 'empty', `${svg('monitorOff')}<div class="t">${title}</div><p>${body}</p>`);
+  if (actions.length) {
+    const row = el('div', 'empty-actions', '');
+    actions.forEach(([label, fn], i) => {
+      const b = el('button', i ? 'btn quiet' : 'btn', esc(label));
+      b.type = 'button';
+      b.addEventListener('click', fn);
+      row.appendChild(b);
+    });
+    box.appendChild(row);
+  }
+  $('rows').appendChild(box);
   $('levels').hidden = true;
   $('foot').classList.remove('open');
   fit();
@@ -258,6 +298,7 @@ function showView(name) {
   $('view-pair').hidden = name !== 'pair';
   if (name !== 'pair') stopOffer();
   if (name === 'pair') {
+    $('join-choose').hidden = true;
     $('join-msg').textContent = '';
     $('join-msg').className = 'pp';
   }
@@ -323,11 +364,32 @@ $('join').addEventListener('submit', async (e) => {
   msg.className = 'pp';
   fit();
   try {
-    const me = await call('join_pairing', { code });
-    msg.textContent = `配对成功：这台是 ${me}。`;
-    msg.className = 'pp ok';
+    const out = await call('join_pairing', { code });
     $('join-code').value = '';
-    refresh();
+    if (out.name) {
+      joined(out.name);
+    } else {
+      msg.textContent = '配对成功。这台电脑是哪一台？';
+      msg.className = 'pp';
+      const list = $('join-choose');
+      list.innerHTML = '';
+      for (const d of out.choose) {
+        const b = el('button', 'btn quiet', `${esc(d.name)}${d.port ? ` <span class="port">${esc(d.port)}</span>` : ''}`);
+        b.type = 'button';
+        b.addEventListener('click', async () => {
+          try {
+            joined(await call('finish_join', { device: d.id }));
+          } catch (err) {
+            msg.textContent = String(err);
+            msg.className = 'pp bad';
+          }
+          list.hidden = true;
+          fit();
+        });
+        list.appendChild(b);
+      }
+      list.hidden = false;
+    }
   } catch (err) {
     msg.textContent = String(err);
     msg.className = 'pp bad';
@@ -336,6 +398,14 @@ $('join').addEventListener('submit', async (e) => {
     fit();
   }
 });
+
+function joined(name) {
+  const msg = $('join-msg');
+  msg.textContent = `配对成功：这台是 ${name}。`;
+  msg.className = 'pp ok';
+  setupTried = false;
+  refresh();
+}
 
 $('join-code').addEventListener('input', (e) => {
   const digits = e.target.value.replace(/\D/g, '').slice(0, 6);

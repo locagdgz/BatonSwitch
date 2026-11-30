@@ -81,18 +81,13 @@ xattr -dr com.apple.quarantine /Applications/BatonSwitch.app
 
 ## Setup
 
-On one computer, see what the monitor reports and write a config:
+Open BatonSwitch on the computer the monitor is showing. It reads the monitor and sets itself up: each input becomes a device, and this computer is named after its system ("Ubuntu 电脑", "Mac", "Windows 电脑"). The app's text is in Chinese for now.
 
-```bash
-batonswitch detect
-batonswitch init
-```
-
-The config is `~/.config/batonswitch/config.toml` (`~/Library/Application Support/batonswitch/` on macOS, `%APPDATA%\batonswitch\` on Windows). Rename the devices to your computers and set `port` to whatever you call each connector. Monitors often report USB-C as a second DisplayPort, so trust what you see when you switch. [`config.example.toml`](config.example.toml) is a working example.
-
-Then pair the others: on this computer open the panel, click the devices button at the top right, then "Show pairing code", and type the code into the same screen on the other computer. The config and key are copied over, so you only write the config once.
+Then add the other computers. On the one that's set up, open the panel, click the devices button at the top right and "显示配对码" (show pairing code). Type the code into the panel on the other computer. It gets the same config and key, and its device takes its real name. If BatonSwitch can't tell which input that computer is on, it asks you to pick.
 
 For Wake-on-LAN, the computer being woken needs it enabled in BIOS or system settings ("Wake for network access" on macOS) and a wired connection.
+
+To rename devices or ports, edit `config.toml`: `~/.config/batonswitch/` on Linux, `~/Library/Application Support/batonswitch/` on macOS, `%APPDATA%\batonswitch\` on Windows. Monitors often report USB-C as a second DisplayPort, so trust what you see when you switch. [`config.example.toml`](config.example.toml) is a working example.
 
 ## Command line
 

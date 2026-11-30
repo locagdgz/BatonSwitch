@@ -15,6 +15,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
+#[cfg(target_os = "linux")]
 use tauri_plugin_positioner::{Position, WindowExt};
 
 /// How long the on-screen prompt waits before handing the screen over.
@@ -35,6 +36,35 @@ struct AppState {
     /// When the panel was put on screen. Focus changes before that (Windows
     /// sends some while the hidden window is still being built) don't count.
     shown: Mutex<Option<Instant>>,
+    /// Paired, but waiting for the user to say which computer this is.
+    pending_join: Mutex<Option<Config>>,
+    /// Where the tray icon is (physical pixels), from its last mouse event.
+    tray: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>>,
+}
+
+/// First run: if there's no config file yet, write one from what the
+/// monitor reports, so nobody has to open a terminal. Does nothing when
+/// this computer isn't on screen (it joins by pairing instead), and never
+/// touches an existing file, even a broken one.
+fn ensure_config(app: &AppHandle) -> bool {
+    if Config::load().is_ok() {
+        return true;
+    }
+    if Config::path().map_or(true, |p| p.exists()) {
+        return false;
+    }
+    let Ok(cfg) = core::detect_config() else { return false };
+    if let Err(e) = cfg.save() {
+        log(format!("could not write the detected config: {e:#}"));
+        return false;
+    }
+    refresh_menu(app);
+    true
+}
+
+#[tauri::command]
+async fn auto_setup(app: AppHandle) -> bool {
+    tauri::async_runtime::spawn_blocking(move || ensure_config(&app)).await.unwrap_or(false)
 }
 
 /// Errors go to `batonswitch.log` beside the config as well as stderr: a
@@ -82,6 +112,8 @@ struct PanelState {
     networked: bool,
     online: usize,
     error: Option<String>,
+    /// No config file yet: the panel offers first-run setup.
+    setup: bool,
 }
 
 fn keys_for(digit: &str) -> Vec<String> {
@@ -92,7 +124,7 @@ fn keys_for(digit: &str) -> Vec<String> {
     }
 }
 
-fn empty_state(error: String) -> PanelState {
+fn empty_state(error: String, setup: bool) -> PanelState {
     PanelState {
         platform: std::env::consts::OS,
         this_device: None,
@@ -103,6 +135,7 @@ fn empty_state(error: String) -> PanelState {
         networked: false,
         online: 0,
         error: Some(error),
+        setup,
     }
 }
 
@@ -113,7 +146,7 @@ fn empty_state(error: String) -> PanelState {
 fn read_state(cached_showing: Option<Option<String>>) -> PanelState {
     let cfg = match Config::load() {
         Ok(c) => c,
-        Err(e) => return empty_state(format!("{e:#}")),
+        Err(e) => return empty_state(format!("{e:#}"), Config::path().is_ok_and(|p| !p.exists())),
     };
     let networked = Key::from_config(&cfg).is_some();
     let (monitors, showing) = match cached_showing {
@@ -170,6 +203,7 @@ fn read_state(cached_showing: Option<Option<String>>) -> PanelState {
         networked,
         online: 1,
         error: None,
+        setup: false,
     }
 }
 
@@ -179,7 +213,7 @@ async fn get_state(state: State<'_, AppState>) -> Result<PanelState, ()> {
     let cached = state.server.lock().unwrap().as_ref().map(|s| s.showing());
     let out = tauri::async_runtime::spawn_blocking(move || read_state(cached))
         .await
-        .unwrap_or_else(|e| empty_state(e.to_string()));
+        .unwrap_or_else(|e| empty_state(e.to_string(), false));
     if std::env::var_os("BATONSWITCH_DEBUG").is_some() {
         eprintln!("batonswitch: get_state {} ms", t.elapsed().as_millis());
     }
@@ -329,17 +363,50 @@ fn stop_pairing(state: State<'_, AppState>) {
     }
 }
 
+#[derive(Serialize)]
+struct Choice {
+    id: String,
+    name: String,
+    port: Option<String>,
+}
+
+#[derive(Serialize)]
+struct JoinOutcome {
+    /// This computer's name, when pairing is complete.
+    name: Option<String>,
+    /// Otherwise: which of these is this computer?
+    choose: Vec<Choice>,
+}
+
+fn my_name(cfg: &Config) -> String {
+    cfg.device(&cfg.this_device).map(|d| d.name.clone()).unwrap_or_default()
+}
+
 #[tauri::command]
-async fn join_pairing(app: AppHandle, code: String) -> Result<String, String> {
-    let cfg = tauri::async_runtime::spawn_blocking(move || {
-        let port = Config::port();
-        pair::join(&code, None, port)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("{e:#}"))?;
+async fn join_pairing(app: AppHandle, code: String) -> Result<JoinOutcome, String> {
+    let joined = tauri::async_runtime::spawn_blocking(move || pair::join(&code, None, Config::port()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))?;
+    match joined {
+        pair::Joined::Done(cfg) => {
+            refresh_menu(&app);
+            Ok(JoinOutcome { name: Some(my_name(&cfg)), choose: vec![] })
+        }
+        pair::Joined::Choose { config, choices } => {
+            *app.state::<AppState>().pending_join.lock().unwrap() = Some(config);
+            let choose = choices.into_iter().map(|d| Choice { id: d.id, name: d.name, port: d.port }).collect();
+            Ok(JoinOutcome { name: None, choose })
+        }
+    }
+}
+
+#[tauri::command]
+fn finish_join(app: AppHandle, state: State<'_, AppState>, device: String) -> Result<String, String> {
+    let cfg = state.pending_join.lock().unwrap().take().ok_or("配对已经过期，请重新输入配对码")?;
+    let cfg = pair::finish(cfg, &device).map_err(|e| format!("{e:#}"))?;
     refresh_menu(&app);
-    Ok(cfg.devices.iter().find(|d| d.id == cfg.this_device).map(|d| d.name.clone()).unwrap_or_default())
+    Ok(my_name(&cfg))
 }
 
 // ------------------------------------------------------- handover prompt
@@ -544,16 +611,7 @@ fn panel_ready(window: WebviewWindow, state: State<'_, AppState>) {
 }
 
 fn present(window: &WebviewWindow, state: &AppState, from_tray: bool, started: Instant) {
-    let pos = if from_tray && cfg!(target_os = "macos") {
-        Position::TrayCenter
-    } else if from_tray && cfg!(target_os = "windows") {
-        Position::TrayBottomCenter
-    } else if cfg!(target_os = "windows") {
-        Position::BottomRight
-    } else {
-        Position::TopRight
-    };
-    let _ = window.move_window(pos);
+    place(window, state, from_tray);
     let _ = window.show();
     let _ = window.set_focus();
     *state.shown.lock().unwrap() = Some(Instant::now());
@@ -561,6 +619,47 @@ fn present(window: &WebviewWindow, state: &AppState, from_tray: bool, started: I
     linux_take_focus(window);
     if std::env::var_os("BATONSWITCH_DEBUG").is_some() {
         eprintln!("batonswitch: panel open in {} ms", started.elapsed().as_millis());
+    }
+}
+
+/// Put the panel next to the tray icon, on the side away from the taskbar
+/// or menu bar, inside the monitor's work area. Without a tray position
+/// (opened by shortcut or menu), the corner where the tray usually is.
+fn place(window: &WebviewWindow, state: &AppState, from_tray: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        // GNOME puts it under the top bar itself.
+        let _ = (state, from_tray);
+        let _ = window.move_window(Position::TopRight);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let Ok(size) = window.outer_size() else { return };
+        let tray = if from_tray { *state.tray.lock().unwrap() } else { None };
+        let monitor = tray
+            .and_then(|(p, s)| {
+                let (cx, cy) = (p.x as f64 + s.width as f64 / 2.0, p.y as f64 + s.height as f64 / 2.0);
+                window.monitor_from_point(cx, cy).ok().flatten()
+            })
+            .or_else(|| window.primary_monitor().ok().flatten());
+        let Some(m) = monitor else { return };
+        let wa = m.work_area();
+        let margin = (10.0 * m.scale_factor()).round() as i32;
+        let (w, h) = (size.width as i32, size.height as i32);
+        let (left, top) = (wa.position.x, wa.position.y);
+        let (right, bottom) = (left + wa.size.width as i32, top + wa.size.height as i32);
+        let (x, y) = match tray {
+            Some((p, s)) => {
+                let below_middle = p.y > m.position().y + m.size().height as i32 / 2;
+                let y = if below_middle { bottom - h - margin } else { top + margin };
+                (p.x + s.width as i32 / 2 - w / 2, y)
+            }
+            None if cfg!(target_os = "windows") => (right - w - margin, bottom - h - margin),
+            None => (right - w - margin, top + margin),
+        };
+        let x = x.clamp(left + margin, (right - w - margin).max(left + margin));
+        let y = y.clamp(top, (bottom - h).max(top));
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
 }
 
@@ -752,6 +851,8 @@ fn main() {
             pairing_active,
             stop_pairing,
             join_pairing,
+            finish_join,
+            auto_setup,
             cancel_handover
         ])
         .setup(|app| {
@@ -765,6 +866,14 @@ fn main() {
             match Server::start(Arc::new(host)) {
                 Ok(server) => *state.server.lock().unwrap() = Some(server),
                 Err(e) => log(format!("relay server not started: {e:#}")),
+            }
+
+            // No config yet: try writing one from the monitor right away.
+            if Config::load().is_err() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    ensure_config(&handle);
+                });
             }
 
             let menu = build_menu(app.handle())?;
@@ -790,6 +899,10 @@ fn main() {
                 })
                 .on_tray_icon_event(|tray, event| {
                     tauri_plugin_positioner::on_tray_event(tray.app_handle(), &event);
+                    if let TrayIconEvent::Click { rect, .. } | TrayIconEvent::Enter { rect, .. } | TrayIconEvent::Move { rect, .. } = &event {
+                        *tray.app_handle().state::<AppState>().tray.lock().unwrap() =
+                            Some((rect.position.to_physical(1.0), rect.size.to_physical(1.0)));
+                    }
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,

@@ -65,6 +65,38 @@ impl Default for Network {
 
 pub const DEFAULT_PORT: u16 = 47820;
 
+/// Name given to a device found by detection, before anyone knows which
+/// computer it is ("HDMI-1 上的电脑"). Pairing replaces it with the real
+/// computer's name when it learns that.
+pub fn auto_name(port: &str) -> String {
+    format!("{port} 上的电脑")
+}
+
+pub fn is_auto_name(name: &str) -> bool {
+    name.ends_with(" 上的电脑")
+}
+
+/// What to call this computer, and its icon: "Mac", "Windows 电脑", or the
+/// Linux distribution's name ("Ubuntu 电脑").
+pub fn this_computer() -> (String, &'static str) {
+    if cfg!(target_os = "macos") {
+        return ("Mac".into(), "laptop");
+    }
+    if cfg!(target_os = "windows") {
+        return ("Windows 电脑".into(), "tower");
+    }
+    let distro = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("NAME="))
+                .map(|v| v.trim_matches('"').to_string())
+        })
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Linux".into());
+    (format!("{distro} 电脑"), "terminal")
+}
+
 fn default_port() -> u16 {
     DEFAULT_PORT
 }
@@ -121,6 +153,23 @@ impl Config {
             return Ok(old.join("config.toml"));
         }
         Ok(dir.join("config.toml"))
+    }
+
+    /// The input code this computer is connected to, per monitor model:
+    /// how two configs written apart can agree on which device is which.
+    pub fn own_inputs(&self) -> Vec<(String, u16)> {
+        self.monitors
+            .iter()
+            .filter_map(|m| m.inputs.get(&self.this_device).map(|c| (m.match_.clone(), *c)))
+            .collect()
+    }
+
+    /// The device that is connected to one of `inputs` here.
+    pub fn device_on(&self, inputs: &[(String, u16)]) -> Option<String> {
+        inputs.iter().find_map(|(model, code)| {
+            let m = self.monitors.iter().find(|m| m.match_.eq_ignore_ascii_case(model))?;
+            m.inputs.iter().find(|(_, c)| *c == code).map(|(id, _)| id.clone())
+        })
     }
 
     /// The relay port, also on a computer that has no config yet.
