@@ -377,7 +377,8 @@ impl net::Host for AppHost {
 
         let ev = HandoverEvent { from: name(from), target: name(target), port, millis: HANDOVER_DELAY.as_millis() as u64 };
         let app = self.app.clone();
-        let _ = self.app.run_on_main_thread(move || show_hud(&app, ev));
+        // This runs on a relay connection thread, so building here is safe.
+        show_hud(&app, ev);
 
         let cancelled = rx.recv_timeout(HANDOVER_DELAY + Duration::from_millis(150)).is_ok();
         *self.pending.lock().unwrap() = None;
@@ -401,6 +402,7 @@ fn enc(v: &str) -> String {
 /// when a request arrives and destroyed after: a hidden webview would keep a
 /// browser process (tens of MB) alive for something rarely on screen.
 /// Must run on the main thread.
+/// Never call from the main thread (see `show_panel`).
 fn show_hud(app: &AppHandle, ev: HandoverEvent) {
     close_hud(app);
     let url = format!(
@@ -422,15 +424,20 @@ fn show_hud(app: &AppHandle, ev: HandoverEvent) {
         .focused(true)
         .center()
         .build();
-    let Ok(w) = built else { return };
-    #[cfg(target_os = "macos")]
-    let _ = window_vibrancy::apply_vibrancy(&w, window_vibrancy::NSVisualEffectMaterial::HudWindow, None, Some(16.0));
-    #[cfg(target_os = "windows")]
-    let _ = window_vibrancy::apply_acrylic(&w, Some((24, 25, 30, 150)));
-    #[cfg(target_os = "linux")]
-    linux_take_focus(&w);
-    #[cfg(not(target_os = "linux"))]
-    let _ = w.set_focus();
+    let w = match built {
+        Ok(w) => w,
+        Err(e) => return log(format!("handover prompt not created: {e}")),
+    };
+    let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        let _ = window_vibrancy::apply_vibrancy(&w, window_vibrancy::NSVisualEffectMaterial::HudWindow, None, Some(16.0));
+        #[cfg(target_os = "windows")]
+        let _ = window_vibrancy::apply_acrylic(&w, Some((24, 25, 30, 150)));
+        #[cfg(target_os = "linux")]
+        linux_take_focus(&w);
+        #[cfg(not(target_os = "linux"))]
+        let _ = w.set_focus();
+    });
 }
 
 fn close_hud(app: &AppHandle) {
@@ -460,16 +467,27 @@ fn panel(app: &AppHandle) -> Option<WebviewWindow> {
 /// Open the panel. It is built hidden each time and destroyed on close, so
 /// no browser process stays resident while it's out of sight (about 80 MB
 /// on Linux). `from_tray` means the positioner knows where the tray icon is.
+///
+/// Built on its own thread: on Windows, creating a webview from the main
+/// thread's event handlers deadlocks (WebView2 needs that thread free).
 fn show_panel(app: &AppHandle, from_tray: bool, view: &'static str) {
     let a = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    std::thread::spawn(move || {
         if let Some(w) = panel(&a) {
             let _ = w.set_focus();
             return;
         }
+        let state = a.state::<AppState>();
         let started = Instant::now();
-        *a.state::<AppState>().opening.lock().unwrap() = Some((from_tray, started));
-        *a.state::<AppState>().shown.lock().unwrap() = None;
+        {
+            let mut opening = state.opening.lock().unwrap();
+            // A second click while the first panel is still being built.
+            if opening.is_some_and(|(_, t)| t.elapsed() < PANEL_FALLBACK * 2) {
+                return;
+            }
+            *opening = Some((from_tray, started));
+        }
+        *state.shown.lock().unwrap() = None;
         let built = tauri::WebviewWindowBuilder::new(
             &a,
             "panel",
@@ -485,31 +503,35 @@ fn show_panel(app: &AppHandle, from_tray: bool, view: &'static str) {
         .skip_taskbar(true)
         .visible(false)
         .build();
-        let _w = match built {
+        let w = match built {
             Ok(w) => w,
-            Err(e) => return log(format!("panel window not created: {e}")),
+            Err(e) => {
+                *state.opening.lock().unwrap() = None;
+                return log(format!("panel window not created: {e}"));
+            }
         };
+        let _ = a.run_on_main_thread(move || {
+            #[cfg(target_os = "macos")]
+            let _ = window_vibrancy::apply_vibrancy(&w, window_vibrancy::NSVisualEffectMaterial::HudWindow, None, Some(14.0));
+            #[cfg(target_os = "windows")]
+            let _ = window_vibrancy::apply_acrylic(&w, Some((24, 25, 30, 150)));
+            let _ = &w;
+        });
+
         // The page shows the panel when it has drawn. If it never says so
         // (a hidden webview can be throttled or stall), show it anyway.
+        std::thread::sleep(PANEL_FALLBACK);
         let a2 = a.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(PANEL_FALLBACK);
-            let a3 = a2.clone();
-            let _ = a2.run_on_main_thread(move || {
-                let Some(w) = panel(&a3) else { return };
-                let state = a3.state::<AppState>();
-                let pending = state.opening.lock().unwrap().filter(|(_, t)| *t == started);
-                if let Some((from_tray, _)) = pending {
-                    *state.opening.lock().unwrap() = None;
-                    log("panel page did not report ready; showing it anyway");
-                    present(&w, &state, from_tray, started);
-                }
-            });
+        let _ = a.run_on_main_thread(move || {
+            let Some(w) = panel(&a2) else { return };
+            let state = a2.state::<AppState>();
+            let pending = state.opening.lock().unwrap().filter(|(_, t)| *t == started);
+            if let Some((from_tray, _)) = pending {
+                *state.opening.lock().unwrap() = None;
+                log("panel page did not report ready; showing it anyway");
+                present(&w, &state, from_tray, started);
+            }
         });
-        #[cfg(target_os = "macos")]
-        let _ = window_vibrancy::apply_vibrancy(&_w, window_vibrancy::NSVisualEffectMaterial::HudWindow, None, Some(14.0));
-        #[cfg(target_os = "windows")]
-        let _ = window_vibrancy::apply_acrylic(&_w, Some((24, 25, 30, 150)));
     });
 }
 
@@ -543,6 +565,7 @@ fn present(window: &WebviewWindow, state: &AppState, from_tray: bool, started: I
 }
 
 fn close_panel(app: &AppHandle) {
+    *app.state::<AppState>().opening.lock().unwrap() = None;
     let a = app.clone();
     // Deferred: this is often called from the window's own event handler.
     let _ = app.run_on_main_thread(move || {
@@ -608,12 +631,9 @@ fn handle_args(app: &AppHandle, argv: &[String]) {
         // anything: for checking how it looks.
         ["--preview-hud", ..] => {
             let ev = HandoverEvent { from: "Windows 主机".into(), target: "MacBook Pro".into(), port: Some("Type-C".into()), millis: 3000 };
-            // Arguments from a second launch arrive on a D-Bus thread; GTK
-            // (focus, placement) must run on the main thread.
-            let a = app.clone();
-            let _ = app.run_on_main_thread(move || show_hud(&a, ev));
             let app = app.clone();
             std::thread::spawn(move || {
+                show_hud(&app, ev);
                 std::thread::sleep(Duration::from_millis(3400));
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || close_hud(&a));
