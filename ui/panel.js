@@ -425,7 +425,8 @@ function fit() {
   // window, and the panel measures itself before it is shown. Reading the
   // rect forces layout anyway.
   const h = Math.ceil($('panel').getBoundingClientRect().height) + 12;
-  const resize = TAURI.window.getCurrentWindow().setSize(new TAURI.dpi.LogicalSize(332, h)).catch(() => {});
+  // The app resizes it, so a panel sitting on the taskbar grows upward.
+  const resize = call('fit_panel', { height: h }).catch(() => {});
   return Promise.race([resize, wait(300)]);
 }
 

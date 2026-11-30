@@ -20,6 +20,9 @@ use tauri_plugin_positioner::{Position, WindowExt};
 
 /// How long the on-screen prompt waits before handing the screen over.
 const HANDOVER_DELAY: Duration = Duration::from_secs(2);
+/// The panel window's width, and its height until the page measures itself.
+const PANEL_WIDTH: f64 = 332.0;
+const PANEL_HEIGHT: f64 = 340.0;
 /// Show the panel even if its page hasn't reported ready by then.
 const PANEL_FALLBACK: Duration = Duration::from_millis(1500);
 /// Focus lost this soon after the panel appears is the platform settling.
@@ -40,6 +43,12 @@ struct AppState {
     pending_join: Mutex<Option<Config>>,
     /// Where the tray icon is (physical pixels), from its last mouse event.
     tray: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>>,
+    /// The panel's bottom edge (physical y) when it sits on the taskbar:
+    /// it grows upward from there instead of down off the screen.
+    anchor: Mutex<Option<(i32, i32)>>,
+    /// The height the page last asked for (logical px). A hidden window
+    /// reports its size as 0, so placement uses this instead.
+    panel_height: Mutex<Option<f64>>,
 }
 
 /// First run: if there's no config file yet, write one from what the
@@ -53,7 +62,13 @@ fn ensure_config(app: &AppHandle) -> bool {
     if Config::path().map_or(true, |p| p.exists()) {
         return false;
     }
-    let Ok(cfg) = core::detect_config() else { return false };
+    let cfg = match core::detect_config() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            log(format!("setup: {e:#}; {}", core::detect_report()));
+            return false;
+        }
+    };
     if let Err(e) = cfg.save() {
         log(format!("could not write the detected config: {e:#}"));
         return false;
@@ -555,13 +570,15 @@ fn show_panel(app: &AppHandle, from_tray: bool, view: &'static str) {
             *opening = Some((from_tray, started));
         }
         *state.shown.lock().unwrap() = None;
+        *state.anchor.lock().unwrap() = None;
+        *state.panel_height.lock().unwrap() = None;
         let built = tauri::WebviewWindowBuilder::new(
             &a,
             "panel",
             tauri::WebviewUrl::App(format!("index.html?view={view}").into()),
         )
         .title("BatonSwitch")
-        .inner_size(332.0, 340.0)
+        .inner_size(PANEL_WIDTH, PANEL_HEIGHT)
         .resizable(false)
         .decorations(false)
         .transparent(true)
@@ -602,6 +619,19 @@ fn show_panel(app: &AppHandle, from_tray: bool, view: &'static str) {
     });
 }
 
+/// The page's height changed (rows, sliders and status fill in after it
+/// opens). Resize, keeping the bottom edge put when it sits on the taskbar.
+#[tauri::command]
+fn fit_panel(window: WebviewWindow, state: State<'_, AppState>, height: f64) {
+    *state.panel_height.lock().unwrap() = Some(height);
+    let _ = window.set_size(tauri::LogicalSize::new(PANEL_WIDTH, height));
+    let anchor = *state.anchor.lock().unwrap();
+    if let (Some((x, bottom)), Ok(scale)) = (anchor, window.scale_factor()) {
+        let h = (height * scale).round() as i32;
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, bottom - h));
+    }
+}
+
 /// The page has drawn and sized itself: place it and show it.
 #[tauri::command]
 fn panel_ready(window: WebviewWindow, state: State<'_, AppState>) {
@@ -634,7 +664,6 @@ fn place(window: &WebviewWindow, state: &AppState, from_tray: bool) {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let Ok(size) = window.outer_size() else { return };
         let tray = if from_tray { *state.tray.lock().unwrap() } else { None };
         let monitor = tray
             .and_then(|(p, s)| {
@@ -645,7 +674,9 @@ fn place(window: &WebviewWindow, state: &AppState, from_tray: bool) {
         let Some(m) = monitor else { return };
         let wa = m.work_area();
         let margin = (10.0 * m.scale_factor()).round() as i32;
-        let (w, h) = (size.width as i32, size.height as i32);
+        let scale = m.scale_factor();
+        let height = state.panel_height.lock().unwrap().unwrap_or(PANEL_HEIGHT);
+        let (w, h) = ((PANEL_WIDTH * scale).round() as i32, (height * scale).round() as i32);
         let (left, top) = (wa.position.x, wa.position.y);
         let (right, bottom) = (left + wa.size.width as i32, top + wa.size.height as i32);
         let (x, y) = match tray {
@@ -659,6 +690,8 @@ fn place(window: &WebviewWindow, state: &AppState, from_tray: bool) {
         };
         let x = x.clamp(left + margin, (right - w - margin).max(left + margin));
         let y = y.clamp(top, (bottom - h).max(top));
+        let on_bottom = y + h > m.position().y + m.size().height as i32 / 2;
+        *state.anchor.lock().unwrap() = on_bottom.then_some((x, y + h));
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
 }
@@ -844,6 +877,7 @@ fn main() {
             get_peers,
             get_levels,
             panel_ready,
+            fit_panel,
             switch_to,
             set_level,
             hide_panel,

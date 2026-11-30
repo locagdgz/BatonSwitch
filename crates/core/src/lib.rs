@@ -384,6 +384,32 @@ fn showing(cfg: &Config, background: bool) -> Option<String> {
     })
 }
 
+/// MCCS input codes most monitors use, for when one won't list its own.
+const COMMON_INPUTS: [u16; 4] = [0x0F, 0x10, 0x11, 0x12];
+
+/// What detection saw, monitor by monitor, for the log when it finds
+/// nothing usable.
+pub fn detect_report() -> String {
+    let all = attached(None);
+    if all.is_empty() {
+        return "no displays reachable over DDC/CI (built-in screens never are)".into();
+    }
+    all.into_iter()
+        .map(|mut a| {
+            let input = match a.monitor.input() {
+                Ok(c) => format!("input {}", input_name(c)),
+                Err(e) => format!("input unreadable ({e:#})"),
+            };
+            let caps = match a.monitor.capabilities() {
+                Ok(c) => format!("inputs listed {:?}", ddc::parse_vcp_values(&c, vcp::INPUT_SOURCE)),
+                Err(e) => format!("capabilities unreadable ({e:#})"),
+            };
+            format!("{} [{}]: {input}; {caps}", a.monitor.label(), a.monitor.backend_id)
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 /// Build a starter config from the monitors attached right now: one device
 /// per advertised input, named after the port, this computer on the active one.
 pub fn detect_config() -> Result<Config> {
@@ -392,11 +418,18 @@ pub fn detect_config() -> Result<Config> {
     let mut this_device = None;
 
     for mut a in attached(None) {
-        let codes = a.monitor.supported_inputs().unwrap_or_default();
-        if codes.is_empty() {
-            continue;
-        }
         let current = a.monitor.input().ok();
+        let mut codes = a.monitor.supported_inputs().unwrap_or_default();
+        if codes.is_empty() {
+            // The capabilities string is long and often fails to read (Apple
+            // Silicon especially), or lists no inputs. If the monitor at
+            // least says which input it's on, assume the usual ports.
+            let Some(cur) = current else { continue };
+            codes = COMMON_INPUTS.to_vec();
+            if !codes.contains(&cur) {
+                codes.push(cur);
+            }
+        }
         let mut inputs = std::collections::BTreeMap::new();
         for code in codes {
             let id = input_name(code).to_lowercase().replace(['-', ' '], "");
