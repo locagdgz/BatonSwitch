@@ -1,0 +1,30 @@
+[package]
+name = "batonswitch-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tray panel for switching monitor inputs."
+
+[[bin]]
+name = "batonswitch-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+batonswitch-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-positioner = { version = "2", features = ["tray-icon"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+gdkx11 = "0.19"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+window-vibrancy = "0.6"
+tauri-plugin-global-shortcut = "2"

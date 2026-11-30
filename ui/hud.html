@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BatonSwitch</title>
+<link rel="stylesheet" href="panel.css">
+<style>
+  body { padding: 12px; }
+  .hud {
+    width: 380px; display: flex; align-items: center; gap: 14px;
+    padding: 12px 12px 12px 14px; border-radius: 16px;
+    background: var(--panel); border: 1px solid var(--panel-border); box-shadow: var(--shadow);
+  }
+  .ring { position: relative; width: 36px; height: 36px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--text); }
+  .ring > svg.track { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 1.5; }
+  .ring .bg { stroke: var(--hair); }
+  .ring .fg { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 62.83; stroke-dashoffset: 0; }
+  .ring.run .fg { animation: drain var(--ms, 2000ms) linear forwards; }
+  .ring .glyph { width: 16px; height: 16px; }
+  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .t { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud .btn { gap: 6px; height: 30px; padding: 0 8px 0 10px; }
+  @keyframes drain { to { stroke-dashoffset: 62.83; } }
+  @media (prefers-reduced-motion: reduce) { .ring.run .fg { animation: none; } }
+</style>
+</head>
+<body>
+<div class="hud" role="alertdialog" aria-labelledby="hud-t" aria-describedby="hud-s">
+  <div class="ring" id="ring">
+    <svg class="track" viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><circle class="bg" cx="12" cy="12" r="10"/><circle class="fg" cx="12" cy="12" r="10"/></svg>
+    <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+  </div>
+  <div class="text">
+    <span class="t" id="hud-t">另一台电脑要屏幕</span>
+    <span class="s" id="hud-s">来自局域网</span>
+  </div>
+  <button class="btn" id="cancel" type="button">取消 <span class="kbd">esc</span></button>
+</div>
+<script src="hud.js"></script>
+</body>
+</html>

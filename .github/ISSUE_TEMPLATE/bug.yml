@@ -1,0 +1,24 @@
+name: 问题反馈
+description: 哪里不对劲
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你做了什么、期望看到什么、实际看到了什么。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: BatonSwitch 版本和系统
+      placeholder: "v0.2.0，macOS 15 / Apple Silicon"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 输出或截图
+      description: 命令行的报错，或者面板的截图。配置文件里的 key 请删掉再贴。
+      render: text

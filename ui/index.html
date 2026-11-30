@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BatonSwitch</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<section class="panel" id="panel" aria-label="BatonSwitch">
+
+  <div id="view-main">
+    <header class="head">
+      <div class="title">
+        <span class="name" id="mon-name">BatonSwitch</span>
+        <span class="sub" id="mon-sub"></span>
+      </div>
+      <button class="ghost" id="to-pair" type="button" aria-label="设备与配对">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+      </button>
+    </header>
+    <div class="hair"></div>
+
+    <div class="rows" id="rows" role="list"></div>
+
+    <div class="foot" id="foot" role="status" aria-live="polite">
+      <div><div class="foot-in" id="foot-in"></div></div>
+    </div>
+
+    <div id="levels" hidden>
+      <div class="hair hair-gap"></div>
+      <div class="levels">
+        <label class="level">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <input class="range" id="bright" type="range" min="0" max="100" aria-label="亮度">
+          <span class="val" id="bright-val"></span>
+        </label>
+        <label class="level">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <input class="range" id="vol" type="range" min="0" max="100" aria-label="显示器音量">
+          <span class="val" id="vol-val"></span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div id="view-pair" hidden>
+    <header class="head head-back">
+      <button class="ghost" id="back" type="button" aria-label="返回">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <span class="name">设备与配对</span>
+      <span class="ghost-spacer"></span>
+    </header>
+    <div class="hair"></div>
+
+    <div class="pair">
+      <div class="pair-card" id="offer">
+        <div class="pair-text">
+          <div class="pt">让另一台电脑加入</div>
+          <p class="pp" id="offer-hint">显示一个配对码，在另一台电脑的 BatonSwitch 里输入。</p>
+        </div>
+        <div class="code" id="code" hidden aria-label="配对码"></div>
+        <button class="btn" id="show-code" type="button">显示配对码</button>
+      </div>
+
+      <form class="pair-card" id="join">
+        <label class="pair-text" for="join-code">
+          <span class="pt">加入另一台电脑</span>
+          <span class="pp">输入它显示的 6 位配对码。</span>
+        </label>
+        <div class="join-row">
+          <input class="field" id="join-code" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000">
+          <button class="btn" id="join-btn" type="submit">加入</button>
+        </div>
+        <p class="pp" id="join-msg" role="status"></p>
+      </form>
+
+      <p class="pp note">只有配对过的电脑能切换你的屏幕。</p>
+    </div>
+  </div>
+</section>
+<script src="panel.js"></script>
+</body>
+</html>

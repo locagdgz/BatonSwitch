@@ -1,0 +1,35 @@
+# BatonSwitch config for: Redmi A27Q + Ubuntu (DP) + Windows (HDMI) + MacBook Pro (Type-C)
+# Copy to ~/.config/batonswitch/config.toml on each computer and change this_device.
+# (macOS: ~/Library/Application Support/batonswitch/config.toml,
+#  Windows: %APPDATA%\batonswitch\config.toml)
+
+this_device = "ubuntu"
+
+[[devices]]
+id = "win"
+name = "Windows 主机"
+icon = "tower"
+shortcut = "1"
+port = "HDMI"
+
+[[devices]]
+id = "ubuntu"
+name = "Ubuntu 主机"
+icon = "terminal"
+shortcut = "2"
+port = "DP"
+
+[[devices]]
+id = "mac"
+name = "MacBook Pro"
+icon = "laptop"
+shortcut = "3"
+port = "Type-C"
+
+[[monitors]]
+name = "Redmi A27Q"
+# Matched against the EDID model name (ddcutil shows it as "Model").
+match = "P27QBB-RA"
+# VCP 0x60 codes, verified with ddcutil on this monitor.
+# Type-C is reported by the monitor as DisplayPort-2 (0x10).
+inputs = { ubuntu = 0x0F, mac = 0x10, win = 0x11 }

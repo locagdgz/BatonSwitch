@@ -1,0 +1,5 @@
+# Language stats should describe the app, not the demo animation source,
+# the icon script or generated files.
+assets/** linguist-documentation
+Cargo.lock linguist-generated
+src-tauri/icons/** linguist-generated

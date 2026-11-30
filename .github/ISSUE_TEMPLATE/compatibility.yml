@@ -1,0 +1,47 @@
+name: 显示器兼容性报告
+description: 告诉我们你的显示器能不能用 BatonSwitch 切换
+title: "[兼容性] 显示器型号"
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        每一份报告都会加进 README 的兼容性表。能用的也欢迎报告。
+  - type: input
+    id: monitor
+    attributes:
+      label: 显示器型号
+      placeholder: Redmi A27Q
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: 结果
+      options:
+        - 正常：能切走，也能经由其他电脑切回来
+        - 能切走，但亮度/音量不行
+        - 读得到显示器，但切不动
+        - 找不到显示器（batonswitch detect 是空的）
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: 电脑、系统和接口
+      placeholder: "Ubuntu 26.04 / DP；Windows 11 / HDMI；MacBook Pro M1 / USB-C"
+    validations:
+      required: true
+  - type: textarea
+    id: detect
+    attributes:
+      label: batonswitch detect 的输出
+      description: 在屏幕正在显示的那台电脑上运行 `batonswitch detect`，原样贴进来。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 其他
+      description: 经过扩展坞或转接头了吗？显示器菜单里的 DDC/CI 打开了吗？

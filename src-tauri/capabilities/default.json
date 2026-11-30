@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "BatonSwitch's windows: core events and window basics only; DDC and the network go through BatonSwitch's own commands.",
+  "windows": [
+    "panel",
+    "hud"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-size"
+  ]
+}
