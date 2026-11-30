@@ -43,9 +43,9 @@ Keyboard and mouse aren't handled. Multi-device Bluetooth keyboards and mice, a 
 
 | | |
 | --- | --- |
-| macOS `.dmg` | 2.7 MB |
-| Windows installer | 2.3 MB |
-| Linux `.deb` | 3.5 MB |
+| macOS `.dmg` | 1.6 MB |
+| Windows installer | 1.3 MB |
+| Linux `.deb` | 1.8 MB |
 | `batonswitch` CLI | 0.95 MB |
 | CPU when idle | about 0.03% |
 | Memory when idle | about 30 MB (about 85 MB once the panel has been opened) |

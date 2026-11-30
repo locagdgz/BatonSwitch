@@ -43,9 +43,9 @@
 
 | | |
 | --- | --- |
-| macOS `.dmg` | 2.7 MB |
-| Windows 安装程序 | 2.3 MB |
-| Linux `.deb` | 3.5 MB |
+| macOS `.dmg` | 1.6 MB |
+| Windows 安装程序 | 1.3 MB |
+| Linux `.deb` | 1.8 MB |
 | 命令行 `batonswitch` | 0.95 MB |
 | 空闲时 CPU | 约 0.03% |
 | 空闲时内存 | 约 30 MB（打开过面板后约 85 MB） |
