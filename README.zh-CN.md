@@ -61,7 +61,9 @@
 | Ubuntu / Debian | `.deb` |
 | Fedora / openSUSE | `.rpm` |
 | macOS（Apple Silicon） | `.dmg` |
-| Windows 10 / 11 | `.exe` |
+| Windows 10 / 11 | `.exe` 或 `.msi` |
+
+**Windows** 上运行 `.exe` 安装程序时，杀毒软件可能会把 `nsis_tauri_utils.dll` 隔离。这是误报：它是安装程序自带的辅助文件，没签名的 Tauri 安装包经常遇到。改用 `.msi` 安装就行，它不用这个文件。如果 SmartScreen 提示无法识别，点「更多信息」再点「仍要运行」。
 
 命令行工具在 `batonswitch-cli-*.tar.gz` / `.zip` 里，解压后放进 `PATH`。
 

@@ -61,7 +61,9 @@ Download from [Releases](https://github.com/locagdgz/BatonSwitch/releases/latest
 | Ubuntu / Debian | `.deb` |
 | Fedora / openSUSE | `.rpm` |
 | macOS (Apple Silicon) | `.dmg` |
-| Windows 10 / 11 | `.exe` |
+| Windows 10 / 11 | `.exe` or `.msi` |
+
+**Windows** may quarantine `nsis_tauri_utils.dll` while the `.exe` installer runs. That's a false positive on a helper the installer uses, common with unsigned Tauri installers. Use the `.msi` instead: it doesn't use that helper. If SmartScreen says the app is unrecognized, click More info, then Run anyway.
 
 The command-line tool is in `batonswitch-cli-*.tar.gz` / `.zip`. Unpack it somewhere on your `PATH`.
 
